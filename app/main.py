@@ -1,11 +1,20 @@
-from fastapi import Depends, FastAPI, Query, Response
+﻿from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.auth import (
+    create_access_token,
+    get_current_user,
+    hash_password,
+    verify_password,
+)
 from app.database import get_db
 from app.errors import ConflictError, ResourceNotFound, install_error_handlers
-from app.models import Comment, Ticket, TicketPriority, TicketStatus, User
+from app.models import Comment, Ticket, TicketPriority, TicketStatus, User, UserRole
+from app.rate_limit import login_rate_limiter
 from app.schemas import (
     CommentCreate,
     CommentRead,
@@ -19,9 +28,18 @@ from app.schemas import (
 
 app = FastAPI(
     title="Ticket Management API",
-    version="1.0.0",
-    description="Persistent ticket API with users, tickets, comments, filtering and pagination.",
+    version="1.1.0",
+    description="Ticket API with registration, JWT authentication and ownership authorization.",
 )
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 install_error_handlers(app)
 
 
@@ -30,15 +48,24 @@ def health():
     return {"status": "healthy"}
 
 
+# Registration is available through both paths.
 @app.post("/users", response_model=UserRead, status_code=201, tags=["users"])
-def create_user(payload: UserCreate, db: Session = Depends(get_db)):
-    user = User(**payload.model_dump())
+@app.post("/register", response_model=UserRead, status_code=201, tags=["users"])
+def register_user(payload: UserCreate, db: Session = Depends(get_db)):
+    user = User(
+        name=payload.name,
+        email=payload.email.lower(),
+        password_hash=hash_password(payload.password),
+        role=UserRole.EMPLOYEE,
+    )
     db.add(user)
+
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise ConflictError("A user with this email already exists.")
+
     db.refresh(user)
     return user
 
@@ -49,14 +76,81 @@ def list_users(
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
-    return db.scalars(select(User).order_by(User.id).offset(skip).limit(limit)).all()
+    # Kept public for the existing Day11 user dropdown. Do not add
+    # authentication here without updating that frontend integration.
+    return db.scalars(
+        select(User).order_by(User.id).offset(skip).limit(limit)
+    ).all()
 
 
-@app.post("/tickets", response_model=TicketRead, status_code=201, tags=["tickets"])
-def create_ticket(payload: TicketCreate, db: Session = Depends(get_db)):
-    if db.get(User, payload.user_id) is None:
-        raise ResourceNotFound("User", payload.user_id)
-    ticket = Ticket(**payload.model_dump())
+@app.post("/token", tags=["authentication"])
+def login(
+    request: Request,
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    db: Session = Depends(get_db),
+):
+    login_rate_limiter.check(request, form_data.username)
+
+    # OAuth2 form uses "username"; this API uses email as username.
+    user = db.scalar(
+        select(User).where(User.email == form_data.username.lower())
+    )
+
+    if (
+        user is None
+        or user.password_hash is None
+        or not verify_password(form_data.password, user.password_hash)
+    ):
+        login_rate_limiter.record_failure(request, form_data.username)
+        raise HTTPException(
+            status_code=401,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    login_rate_limiter.reset_email(form_data.username)
+    token = create_access_token(user.id)
+
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+    }
+
+
+def get_accessible_ticket(
+    ticket_id: int,
+    current_user: User,
+    db: Session,
+) -> Ticket:
+    ticket = db.get(Ticket, ticket_id)
+
+    if ticket is None:
+        raise ResourceNotFound("Ticket", ticket_id)
+
+    if current_user.role != UserRole.AGENT and ticket.user_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to access this ticket.",
+        )
+
+    return ticket
+
+
+@app.post(
+    "/tickets",
+    response_model=TicketRead,
+    status_code=201,
+    tags=["tickets"],
+)
+def create_ticket(
+    payload: TicketCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ticket = Ticket(
+        **payload.model_dump(),
+        user_id=current_user.id,
+    )
     db.add(ticket)
     db.commit()
     db.refresh(ticket)
@@ -69,63 +163,81 @@ def list_tickets(
     limit: int = Query(20, ge=1, le=100, description="Maximum records to return"),
     status: TicketStatus | None = Query(None),
     priority: TicketPriority | None = Query(None),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     statement = select(Ticket)
+
+    if current_user.role != UserRole.AGENT:
+        statement = statement.where(Ticket.user_id == current_user.id)
+
     if status is not None:
         statement = statement.where(Ticket.status == status)
+
     if priority is not None:
         statement = statement.where(Ticket.priority == priority)
+
     statement = statement.order_by(Ticket.id).offset(skip).limit(limit)
     return db.scalars(statement).all()
 
 
 @app.get("/tickets/{ticket_id}", response_model=TicketRead, tags=["tickets"])
-def get_ticket(ticket_id: int, db: Session = Depends(get_db)):
-    ticket = db.get(Ticket, ticket_id)
-    if ticket is None:
-        raise ResourceNotFound("Ticket", ticket_id)
-    return ticket
+def get_ticket(
+    ticket_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return get_accessible_ticket(ticket_id, current_user, db)
 
 
 @app.put("/tickets/{ticket_id}", response_model=TicketRead, tags=["tickets"])
-def replace_ticket(ticket_id: int, payload: TicketReplace, db: Session = Depends(get_db)):
-    ticket = db.get(Ticket, ticket_id)
-    if ticket is None:
-        raise ResourceNotFound("Ticket", ticket_id)
-    if db.get(User, payload.user_id) is None:
-        raise ResourceNotFound("User", payload.user_id)
+def replace_ticket(
+    ticket_id: int,
+    payload: TicketReplace,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ticket = get_accessible_ticket(ticket_id, current_user, db)
+
     for key, value in payload.model_dump().items():
         setattr(ticket, key, value)
+
     db.commit()
     db.refresh(ticket)
     return ticket
 
 
 @app.patch("/tickets/{ticket_id}", response_model=TicketRead, tags=["tickets"])
-def patch_ticket(ticket_id: int, payload: TicketPatch, db: Session = Depends(get_db)):
-    ticket = db.get(Ticket, ticket_id)
-    if ticket is None:
-        raise ResourceNotFound("Ticket", ticket_id)
+def patch_ticket(
+    ticket_id: int,
+    payload: TicketPatch,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ticket = get_accessible_ticket(ticket_id, current_user, db)
+
     changes = payload.model_dump(exclude_unset=True)
+
     if not changes:
         raise ConflictError("At least one field must be provided for a partial update.")
-    if "user_id" in changes and db.get(User, changes["user_id"]) is None:
-        raise ResourceNotFound("User", changes["user_id"])
+
     for key, value in changes.items():
         if value is None:
             raise ConflictError(f"{key} cannot be null.")
         setattr(ticket, key, value)
+
     db.commit()
     db.refresh(ticket)
     return ticket
 
 
 @app.delete("/tickets/{ticket_id}", status_code=204, tags=["tickets"])
-def delete_ticket(ticket_id: int, db: Session = Depends(get_db)):
-    ticket = db.get(Ticket, ticket_id)
-    if ticket is None:
-        raise ResourceNotFound("Ticket", ticket_id)
+def delete_ticket(
+    ticket_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ticket = get_accessible_ticket(ticket_id, current_user, db)
     db.delete(ticket)
     db.commit()
     return Response(status_code=204)
@@ -137,12 +249,19 @@ def delete_ticket(ticket_id: int, db: Session = Depends(get_db)):
     status_code=201,
     tags=["comments"],
 )
-def create_comment(ticket_id: int, payload: CommentCreate, db: Session = Depends(get_db)):
-    if db.get(Ticket, ticket_id) is None:
-        raise ResourceNotFound("Ticket", ticket_id)
-    if db.get(User, payload.user_id) is None:
-        raise ResourceNotFound("User", payload.user_id)
-    comment = Comment(ticket_id=ticket_id, **payload.model_dump())
+def create_comment(
+    ticket_id: int,
+    payload: CommentCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    get_accessible_ticket(ticket_id, current_user, db)
+
+    comment = Comment(
+        ticket_id=ticket_id,
+        user_id=current_user.id,
+        content=payload.content,
+    )
     db.add(comment)
     db.commit()
     db.refresh(comment)
@@ -154,8 +273,16 @@ def create_comment(ticket_id: int, payload: CommentCreate, db: Session = Depends
     response_model=list[CommentRead],
     tags=["comments"],
 )
-def list_comments(ticket_id: int, db: Session = Depends(get_db)):
-    if db.get(Ticket, ticket_id) is None:
-        raise ResourceNotFound("Ticket", ticket_id)
-    statement = select(Comment).where(Comment.ticket_id == ticket_id).order_by(Comment.id)
+def list_comments(
+    ticket_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    get_accessible_ticket(ticket_id, current_user, db)
+
+    statement = (
+        select(Comment)
+        .where(Comment.ticket_id == ticket_id)
+        .order_by(Comment.id)
+    )
     return db.scalars(statement).all()

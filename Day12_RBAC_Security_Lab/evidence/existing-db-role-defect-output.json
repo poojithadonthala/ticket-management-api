@@ -1,0 +1,31 @@
+{
+  "generated_at": "2026-12-07T16:40:00.652094+00:00",
+  "method": "Live POST /token against the real FastAPI app under uvicorn, using a temporary copy of the migrated tickets.db. The project database was copied read-only and never modified.",
+  "database_copy": "temporary SQLite copy, deleted after run",
+  "raw_role_values": [
+    {
+      "role": "employee",
+      "count": 6
+    }
+  ],
+  "first_user": {
+    "id": 1,
+    "email": "alex@example.test"
+  },
+  "orm_read": {
+    "status": "read failed",
+    "exception": "LookupError",
+    "message": "'employee' is not among the defined enum values. Enum name: userrole. Possible values: EMPLOYEE, AGENT"
+  },
+  "health_status": 200,
+  "login_status": 500,
+  "login_body": "Internal Server Error",
+  "public_users_status": 500,
+  "public_users_body": "Internal Server Error",
+  "authenticated_tickets_status": 500,
+  "authenticated_tickets_body": "Internal Server Error",
+  "expected_model_values": [
+    "EMPLOYEE",
+    "AGENT"
+  ]
+}

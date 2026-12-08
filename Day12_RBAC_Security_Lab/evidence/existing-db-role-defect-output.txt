@@ -1,0 +1,11 @@
+Existing Database Role Defect Check
+===================================
+Generated: 2026-12-07T16:40:00.652094+00:00
+Method: Live POST /token against the real FastAPI app under uvicorn, using a temporary copy of the migrated tickets.db. The project database was copied read-only and never modified.
+Raw role values: [{'role': 'employee', 'count': 6}]
+ORM read: {'status': 'read failed', 'exception': 'LookupError', 'message': "'employee' is not among the defined enum values. Enum name: userrole. Possible values: EMPLOYEE, AGENT"}
+GET /health: 200
+POST /token for existing user: 500
+GET /users: 500
+GET /tickets with a signed token for an existing user: 500
+Expected enum values: ['EMPLOYEE', 'AGENT']

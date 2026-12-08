@@ -11,6 +11,11 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class UserRole(str, Enum):
+    EMPLOYEE = "employee"
+    AGENT = "agent"
+
+
 class TicketStatus(str, Enum):
     OPEN = "Open"
     IN_PROGRESS = "In Progress"
@@ -29,6 +34,20 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+
+    # Nullable so existing users remain valid after migration.
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    role: Mapped[UserRole] = mapped_column(
+        SAEnum(
+            UserRole,
+            values_callable=lambda enum_type: [member.value for member in enum_type],
+            native_enum=False,
+            length=20,
+        ),
+        default=UserRole.EMPLOYEE,
+        nullable=False,
+    )
 
     tickets: Mapped[list["Ticket"]] = relationship(
         back_populates="owner", cascade="all, delete-orphan"
@@ -54,8 +73,12 @@ class Ticket(Base):
         nullable=False,
         index=True,
     )
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
     )
@@ -71,9 +94,15 @@ class Comment(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    ticket_id: Mapped[int] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
 
     ticket: Mapped["Ticket"] = relationship(back_populates="comments")
     author: Mapped["User"] = relationship(back_populates="comments")

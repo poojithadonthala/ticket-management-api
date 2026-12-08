@@ -1,0 +1,15 @@
+Day 12 Database Baseline (read-only observation)
+================================================
+Observed at: 2026-12-07T22:14:23.381473+05:30
+Path: D:\FullStack\Day10\ticket-api-lab\tickets.db
+Size: 40960 bytes
+Last write: 2026-12-07T21:56:46.679107+05:30
+SHA256: e5bb75285700a10ab0fc6fb23beb7d6dd0bedc8bb803a3098f3cf30b4802d651
+Alembic revision: 0003_user_role
+Users: 6
+Roles: [('employee', 6)]
+Tickets: 8
+Comments: 7
+
+The verification scripts copy this file or use separate temporary databases.
+No verification step is intended to write to this file.

@@ -1,0 +1,17 @@
+Existing Migrated Database Verification After Role-Mapping Fix
+===============================================================
+Generated: 2026-12-07T16:51:14.528410+00:00
+Method: Live HTTP requests against the real FastAPI app under uvicorn, using a temporary copy of the migrated tickets.db. A known synthetic password hash was installed only in the copy.
+Result: 9 passed, 0 failed
+
+| ID | Request | Expected | Actual | Result | Scenario |
+|---|---|---|---|---|---|
+| F01 | `GET /health` | 200 | 200 | PASS | Health endpoint |
+| F02 | `DB SELECT role` | employee | employee | PASS | Existing migrated user keeps lowercase employee role |
+| F03 | `POST /token` | 200 | 200 | PASS | Existing migrated user can log in |
+| F04 | `GET /users` | 200 | 200 | PASS | Public GET /users works after the fix |
+| F05 | `GET /users` | {'user_count': 6, 'keys': ['email', 'id', 'name']} | {'user_count': 6, 'keys': ['email', 'id', 'name']} | PASS | GET /users preserves public shape and user count |
+| F06 | `GET /tickets` | 200 | 200 | PASS | Authenticated ticket list works for existing user |
+| F07 | `GET /tickets` | own tickets only | [1, 1, 1, 1] | PASS | Existing employee ticket list remains owner-scoped |
+| F08 | `GET /tickets/1` | 200 | 200 | PASS | Existing user reads own migrated ticket |
+| F09 | `GET /tickets/2` | 403 | 403 | PASS | Existing user is still denied another user's ticket |

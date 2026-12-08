@@ -6,10 +6,11 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
 from app.main import app
+from app.rate_limit import login_rate_limiter
 
 
 @pytest.fixture()
-def client():
+def db_session_factory():
     test_engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -18,8 +19,16 @@ def client():
     TestingSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
     Base.metadata.create_all(bind=test_engine)
 
+    yield TestingSessionLocal
+
+    Base.metadata.drop_all(bind=test_engine)
+    test_engine.dispose()
+
+
+@pytest.fixture()
+def client(db_session_factory):
     def override_get_db():
-        db = TestingSessionLocal()
+        db = db_session_factory()
         try:
             yield db
         finally:
@@ -29,5 +38,10 @@ def client():
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
-    Base.metadata.drop_all(bind=test_engine)
-    test_engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def reset_login_rate_limiter():
+    login_rate_limiter.reset()
+    yield
+    login_rate_limiter.reset()

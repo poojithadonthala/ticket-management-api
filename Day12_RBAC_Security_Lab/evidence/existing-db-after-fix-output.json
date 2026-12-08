@@ -1,0 +1,112 @@
+{
+  "generated_at": "2026-12-07T16:51:14.528410+00:00",
+  "method": "Live HTTP requests against the real FastAPI app under uvicorn, using a temporary copy of the migrated tickets.db. A known synthetic password hash was installed only in the copy.",
+  "database": "Temporary copy of tickets.db; deleted after the run.",
+  "source_database": "tickets.db (not modified)",
+  "summary": {
+    "total": 9,
+    "passed": 9,
+    "failed": 0
+  },
+  "results": [
+    {
+      "id": "F01",
+      "scenario": "Health endpoint",
+      "request": "GET /health",
+      "expected": 200,
+      "actual": 200,
+      "result": "PASS"
+    },
+    {
+      "id": "F02",
+      "scenario": "Existing migrated user keeps lowercase employee role",
+      "request": "DB SELECT role",
+      "expected": "employee",
+      "actual": "employee",
+      "result": "PASS",
+      "observed": {
+        "email": "alex@example.test",
+        "user_id": 1
+      }
+    },
+    {
+      "id": "F03",
+      "scenario": "Existing migrated user can log in",
+      "request": "POST /token",
+      "expected": 200,
+      "actual": 200,
+      "result": "PASS"
+    },
+    {
+      "id": "F04",
+      "scenario": "Public GET /users works after the fix",
+      "request": "GET /users",
+      "expected": 200,
+      "actual": 200,
+      "result": "PASS"
+    },
+    {
+      "id": "F05",
+      "scenario": "GET /users preserves public shape and user count",
+      "request": "GET /users",
+      "expected": {
+        "user_count": 6,
+        "keys": [
+          "email",
+          "id",
+          "name"
+        ]
+      },
+      "actual": {
+        "user_count": 6,
+        "keys": [
+          "email",
+          "id",
+          "name"
+        ]
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "F06",
+      "scenario": "Authenticated ticket list works for existing user",
+      "request": "GET /tickets",
+      "expected": 200,
+      "actual": 200,
+      "result": "PASS"
+    },
+    {
+      "id": "F07",
+      "scenario": "Existing employee ticket list remains owner-scoped",
+      "request": "GET /tickets",
+      "expected": "own tickets only",
+      "actual": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "result": "PASS"
+    },
+    {
+      "id": "F08",
+      "scenario": "Existing user reads own migrated ticket",
+      "request": "GET /tickets/1",
+      "expected": 200,
+      "actual": 200,
+      "result": "PASS",
+      "observed": {
+        "ticket_id": 1,
+        "user_id": 1
+      }
+    },
+    {
+      "id": "F09",
+      "scenario": "Existing user is still denied another user's ticket",
+      "request": "GET /tickets/2",
+      "expected": 403,
+      "actual": 403,
+      "result": "PASS"
+    }
+  ]
+}
